@@ -1,0 +1,9 @@
+# Local binaries and coverage
+/bin/
+*.out
+coverage.*
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
