@@ -30,13 +30,6 @@ func ListenAddr() string {
 	return net.JoinHostPort(host, port)
 }
 
-// NewHandler mengembalikan router HTTP Sprint 0.
-func NewHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", handleHealthz)
-	return mux
-}
-
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
