@@ -36,6 +36,29 @@ func newRateLimiter(limit int, window time.Duration, now func() time.Time) *rate
 	}
 }
 
+func (l *rateLimiter) retryAfter(entry *rateEntry, now time.Time) int {
+	remaining := entry.start.Add(l.window).Sub(now)
+	seconds := int(math.Ceil(remaining.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	if maxSeconds := int(l.window / time.Second); seconds > maxSeconds {
+		seconds = maxSeconds
+	}
+	return seconds
+}
+
+func (l *rateLimiter) pruneLocked(now time.Time) {
+	if len(l.entries) <= 1024 {
+		return
+	}
+	for k, entry := range l.entries {
+		if now.Sub(entry.start) >= l.window {
+			delete(l.entries, k)
+		}
+	}
+}
+
 // allow mengembalikan apakah permintaan boleh lanjut dan Retry-After (detik) bila ditolak.
 func (l *rateLimiter) allow(key string) (bool, int) {
 	now := l.now()
@@ -43,32 +66,47 @@ func (l *rateLimiter) allow(key string) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if len(l.entries) > 1024 {
-		for k, entry := range l.entries {
-			if now.Sub(entry.start) >= l.window {
-				delete(l.entries, k)
-			}
-		}
-	}
-
+	l.pruneLocked(now)
 	entry := l.entries[key]
 	if entry == nil || now.Sub(entry.start) >= l.window {
 		l.entries[key] = &rateEntry{start: now, count: 1}
 		return true, 0
 	}
 	if entry.count >= l.limit {
-		remaining := entry.start.Add(l.window).Sub(now)
-		seconds := int(math.Ceil(remaining.Seconds()))
-		if seconds < 1 {
-			seconds = 1
-		}
-		if maxSeconds := int(l.window / time.Second); seconds > maxSeconds {
-			seconds = maxSeconds
-		}
-		return false, seconds
+		return false, l.retryAfter(entry, now)
 	}
 	entry.count++
 	return true, 0
+}
+
+// peek memeriksa kuota tanpa menambah hitungan.
+func (l *rateLimiter) peek(key string) (bool, int) {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pruneLocked(now)
+	entry := l.entries[key]
+	if entry == nil || now.Sub(entry.start) >= l.window {
+		return true, 0
+	}
+	if entry.count >= l.limit {
+		return false, l.retryAfter(entry, now)
+	}
+	return true, 0
+}
+
+// consume menambah hitungan tanpa menolak permintaan.
+func (l *rateLimiter) consume(key string) {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pruneLocked(now)
+	entry := l.entries[key]
+	if entry == nil || now.Sub(entry.start) >= l.window {
+		l.entries[key] = &rateEntry{start: now, count: 1}
+		return
+	}
+	entry.count++
 }
 
 // ParseTrustedProxyCIDRs membaca daftar CIDR atau alamat IP dipisahkan koma.
