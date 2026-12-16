@@ -1,2 +1,0 @@
-package httpapi
-func  badlyFormatted( ){}
