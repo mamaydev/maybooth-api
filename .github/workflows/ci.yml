@@ -18,6 +18,22 @@ jobs:
     name: api / pr-verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      DATABASE_URL: postgres://maybooth:maybooth_test_password@127.0.0.1:5432/maybooth_test?sslmode=disable
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: maybooth
+          POSTGRES_PASSWORD: maybooth_test_password
+          POSTGRES_DB: maybooth_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U maybooth -d maybooth_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,6 +55,19 @@ jobs:
 
       - name: Vet
         run: go vet ./...
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Migrate and seed test database
+        run: |
+          psql --version
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/0001_catalog.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/0002_catalog_paper.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/0003_feedback.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/seeds/0001_catalog_s5.sql
 
       - name: Test
         run: go test ./...
