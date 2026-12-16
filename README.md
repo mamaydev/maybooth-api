@@ -9,7 +9,8 @@ Konteks workspace (bukan bagian repo ini): `docs/prd/api-contract.md`,
 
 - Go `1.27.5` (lihat `go.mod`)
 - Tidak memerlukan PostgreSQL untuk menjalankan API pada S0–S4. Skema katalog S2
-  ada di `db/` dan belum dipakai runtime.
+  dan jenis `paper` S3 ada di `db/` dan belum dipakai runtime; endpoint katalog
+  S5 akan menghubungkan database.
 
 ## Perintah
 
