@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -33,11 +34,75 @@ type Config struct {
 	FeedbackRateWindow time.Duration
 	TrustedProxies     []*net.IPNet
 	Now                func() time.Time
+
+	Rooms                     RoomStore
+	RoomMediaDir              string
+	RoomPolicyVersion         string
+	RoomWaitingTTL            time.Duration
+	RoomCaptureWindow         time.Duration
+	RoomMediaTTL              time.Duration
+	RoomCleanupInterval       time.Duration
+	RoomCreateRateLimit       int
+	RoomCreateRateWindow      time.Duration
+	RoomJoinRateLimit         int
+	RoomJoinRateWindow        time.Duration
+	RoomJoinFailureLimit      int
+	RoomJoinFailureWindow     time.Duration
+	RoomFrameRateLimit        int
+	RoomFrameRateWindow       time.Duration
+	RoomEventTicketRateLimit  int
+	RoomEventTicketRateWindow time.Duration
+	PublicOrigin              string
 }
 
+const (
+	defaultRoomPolicyVersion         = "2026-12-16"
+	defaultRoomWaitingTTL            = 30 * time.Minute
+	defaultRoomCaptureWindow         = 30 * time.Second
+	defaultRoomMediaTTL              = 15 * time.Minute
+	defaultRoomCleanupInterval       = 30 * time.Second
+	defaultRoomCreateRateLimit       = 5
+	defaultRoomCreateRateWindow      = 10 * time.Minute
+	defaultRoomJoinRateLimit         = 20
+	defaultRoomJoinRateWindow        = time.Minute
+	defaultRoomJoinFailureLimit      = 10
+	defaultRoomJoinFailureWindow     = time.Minute
+	defaultRoomFrameRateLimit        = 10
+	defaultRoomFrameRateWindow       = time.Minute
+	defaultRoomEventTicketRateLimit  = 30
+	defaultRoomEventTicketRateWindow = time.Minute
+)
+
 type api struct {
-	cfg     Config
-	limiter *rateLimiter
+	cfg Config
+
+	limiter                *rateLimiter
+	roomCreateLimiter      *rateLimiter
+	roomJoinLimiter        *rateLimiter
+	roomJoinFailureLimiter *rateLimiter
+	roomFrameLimiter       *rateLimiter
+	roomTicketLimiter      *rateLimiter
+	hub                    *wsHub
+	media                  *mediaStore
+	tickets                *ticketStore
+}
+
+// Handler membungkus router HTTP dan menyediakan job latar room.
+type Handler struct {
+	handler http.Handler
+	api     *api
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.handler.ServeHTTP(w, r)
+}
+
+// CloseRoomEvents menutup seluruh koneksi WebSocket room saat proses berhenti.
+func (h *Handler) CloseRoomEvents() {
+	if h == nil || h.api == nil || h.api.hub == nil {
+		return
+	}
+	h.api.hub.closeAll()
 }
 
 type requestInfo struct {
@@ -49,7 +114,7 @@ type requestInfo struct {
 type requestInfoKey struct{}
 
 // NewHandler mengembalikan router API Maybooth untuk konfigurasi yang diberikan.
-func NewHandler(cfg Config) http.Handler {
+func NewHandler(cfg Config) *Handler {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -62,10 +127,63 @@ func NewHandler(cfg Config) http.Handler {
 	if cfg.FeedbackRateWindow <= 0 {
 		cfg.FeedbackRateWindow = defaultFeedbackRateWindow
 	}
+	if cfg.RoomPolicyVersion == "" {
+		cfg.RoomPolicyVersion = defaultRoomPolicyVersion
+	}
+	if cfg.RoomWaitingTTL <= 0 {
+		cfg.RoomWaitingTTL = defaultRoomWaitingTTL
+	}
+	if cfg.RoomCaptureWindow <= 0 {
+		cfg.RoomCaptureWindow = defaultRoomCaptureWindow
+	}
+	if cfg.RoomMediaTTL <= 0 {
+		cfg.RoomMediaTTL = defaultRoomMediaTTL
+	}
+	if cfg.RoomCleanupInterval <= 0 {
+		cfg.RoomCleanupInterval = defaultRoomCleanupInterval
+	}
+	if cfg.RoomCreateRateLimit <= 0 {
+		cfg.RoomCreateRateLimit = defaultRoomCreateRateLimit
+	}
+	if cfg.RoomCreateRateWindow <= 0 {
+		cfg.RoomCreateRateWindow = defaultRoomCreateRateWindow
+	}
+	if cfg.RoomJoinRateLimit <= 0 {
+		cfg.RoomJoinRateLimit = defaultRoomJoinRateLimit
+	}
+	if cfg.RoomJoinRateWindow <= 0 {
+		cfg.RoomJoinRateWindow = defaultRoomJoinRateWindow
+	}
+	if cfg.RoomJoinFailureLimit <= 0 {
+		cfg.RoomJoinFailureLimit = defaultRoomJoinFailureLimit
+	}
+	if cfg.RoomJoinFailureWindow <= 0 {
+		cfg.RoomJoinFailureWindow = defaultRoomJoinFailureWindow
+	}
+	if cfg.RoomFrameRateLimit <= 0 {
+		cfg.RoomFrameRateLimit = defaultRoomFrameRateLimit
+	}
+	if cfg.RoomFrameRateWindow <= 0 {
+		cfg.RoomFrameRateWindow = defaultRoomFrameRateWindow
+	}
+	if cfg.RoomEventTicketRateLimit <= 0 {
+		cfg.RoomEventTicketRateLimit = defaultRoomEventTicketRateLimit
+	}
+	if cfg.RoomEventTicketRateWindow <= 0 {
+		cfg.RoomEventTicketRateWindow = defaultRoomEventTicketRateWindow
+	}
 
 	a := &api{
-		cfg:     cfg,
-		limiter: newRateLimiter(cfg.FeedbackRateLimit, cfg.FeedbackRateWindow, cfg.Now),
+		cfg:                    cfg,
+		limiter:                newRateLimiter(cfg.FeedbackRateLimit, cfg.FeedbackRateWindow, cfg.Now),
+		roomCreateLimiter:      newRateLimiter(cfg.RoomCreateRateLimit, cfg.RoomCreateRateWindow, cfg.Now),
+		roomJoinLimiter:        newRateLimiter(cfg.RoomJoinRateLimit, cfg.RoomJoinRateWindow, cfg.Now),
+		roomJoinFailureLimiter: newRateLimiter(cfg.RoomJoinFailureLimit, cfg.RoomJoinFailureWindow, cfg.Now),
+		roomFrameLimiter:       newRateLimiter(cfg.RoomFrameRateLimit, cfg.RoomFrameRateWindow, cfg.Now),
+		roomTicketLimiter:      newRateLimiter(cfg.RoomEventTicketRateLimit, cfg.RoomEventTicketRateWindow, cfg.Now),
+		hub:                    newWSHub(),
+		media:                  newMediaStore(cfg.RoomMediaDir),
+		tickets:                newTicketStore(cfg.Now),
 	}
 
 	mux := http.NewServeMux()
@@ -73,12 +191,41 @@ func NewHandler(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/v1/catalog", a.handleCatalog)
 	mux.HandleFunc("POST /api/v1/feedback", a.handleFeedback)
 
-	return withRequestLogging(cfg.Logger, mux)
+	mux.HandleFunc("POST /api/v1/rooms", a.handleCreateRoom)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/join", a.handleJoinRoom)
+	mux.HandleFunc("GET /api/v1/rooms/{id}", a.handleGetRoom)
+	mux.HandleFunc("DELETE /api/v1/rooms/{id}", a.handleDeleteRoom)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/consent", a.handleConsent)
+	mux.HandleFunc("PATCH /api/v1/rooms/{id}/settings", a.handleSettings)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/ready", a.handleReady)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/start", a.handleStart)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/frames", a.handleUploadFrame)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/frames/{frameId}/content", a.handleFrameContent)
+	mux.HandleFunc("POST /api/v1/rooms/{id}/events-ticket", a.handleEventsTicket)
+	mux.HandleFunc("GET /api/v1/rooms/{id}/events", a.handleRoomEvents)
+
+	return &Handler{handler: withRequestLogging(cfg.Logger, mux), api: a}
 }
 
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}
+
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	conn, buf, err := hijacker.Hijack()
+	if err == nil && r.status == 0 {
+		r.status = http.StatusSwitchingProtocols
+	}
+	return conn, buf, err
 }
 
 func (r *statusRecorder) WriteHeader(status int) {
@@ -97,11 +244,28 @@ func (r *statusRecorder) Write(body []byte) (int, error) {
 
 func routeLabel(path string) string {
 	switch path {
-	case "/healthz", "/api/v1/catalog", "/api/v1/feedback":
+	case "/healthz", "/api/v1/catalog", "/api/v1/feedback", "/api/v1/rooms":
 		return path
-	default:
-		return "other"
 	}
+	if strings.HasPrefix(path, "/api/v1/rooms/") {
+		parts := strings.Split(strings.TrimPrefix(path, "/api/v1/rooms/"), "/")
+		switch len(parts) {
+		case 1:
+			if parts[0] != "" {
+				return "/api/v1/rooms/{id}"
+			}
+		case 2:
+			switch parts[1] {
+			case "join", "consent", "settings", "ready", "start", "frames", "events-ticket", "events":
+				return "/api/v1/rooms/{id}/" + parts[1]
+			}
+		case 4:
+			if parts[1] == "frames" && parts[3] == "content" {
+				return "/api/v1/rooms/{id}/frames/{frameId}/content"
+			}
+		}
+	}
+	return "other"
 }
 
 func newRequestID() string {

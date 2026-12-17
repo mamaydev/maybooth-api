@@ -67,7 +67,9 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/0001_catalog.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/0002_catalog_paper.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/0003_feedback.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/0004_rooms.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/seeds/0001_catalog_s5.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/seeds/0002_catalog_s6_variant2.sql
 
       - name: Test
         run: go test ./...
