@@ -1,0 +1,79 @@
+name: maybooth-api-deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maybooth-api-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: api / deploy
+    runs-on: [self-hosted, linux, maybooth-api]
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 15
+    env:
+      DEPLOY_DIR: /opt/maybooth-api
+      API_IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify SHA is still main head
+        run: |
+          set -euo pipefail
+          remote="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          if [ "${remote}" != "${GITHUB_SHA}" ]; then
+            echo "SHA ${GITHUB_SHA} bukan lagi ujung main (${remote}); deploy dilewati."
+            exit 1
+          fi
+
+      - name: Build image
+        run: |
+          set -euo pipefail
+          mkdir -p "${DEPLOY_DIR}"
+          docker build -t "maybooth-api:${GITHUB_SHA}" .
+
+      - name: Deploy with Compose
+        run: |
+          set -euo pipefail
+          cp deploy/docker-compose.yml "${DEPLOY_DIR}/docker-compose.yml"
+          [ -f "${DEPLOY_DIR}/.env" ] || { echo "deploy/.env belum ada di ${DEPLOY_DIR}"; exit 1; }
+          cd "${DEPLOY_DIR}"
+          docker compose up -d --no-build
+          docker compose ps
+
+      - name: Apply migrations and seeds (idempotent)
+        run: |
+          set -euo pipefail
+          set -a
+          . "${DEPLOY_DIR}/.env"
+          set +a
+          cd "${DEPLOY_DIR}"
+          for file in \
+            db/migrations/0001_catalog.sql \
+            db/migrations/0002_catalog_paper.sql \
+            db/migrations/0003_feedback.sql \
+            db/migrations/0004_rooms.sql \
+            db/migrations/0005_catalog_s7.sql \
+            db/seeds/0001_catalog_s5.sql \
+            db/seeds/0002_catalog_s6_variant2.sql \
+            db/seeds/0003_catalog_s7.sql; do
+            echo "apply ${file}"
+            docker compose exec -T postgres psql -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -v ON_ERROR_STOP=1 < "${GITHUB_WORKSPACE}/${file}"
+          done
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          set -a
+          . "${DEPLOY_DIR}/.env"
+          set +a
+          SMOKE_BASE_URL="http://${API_BIND_IP:-127.0.0.1}:8080" ./deploy/smoke.sh
