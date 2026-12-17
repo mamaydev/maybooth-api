@@ -10,9 +10,11 @@ import (
 )
 
 const (
-	catalogSchemaVersion = 1
-	stripSpecVersion     = 2
-	lookSpecVersion      = 1
+	catalogSchemaVersion     = 1
+	stripSpecVersion         = 2
+	lookSpecVersion          = 1
+	flipbookCoverSpecVersion = 1
+	videoBackgroundSpecVer   = 1
 )
 
 // CatalogItem adalah satu item katalog yang dikirim ke klien.
@@ -26,8 +28,10 @@ type CatalogItem struct {
 }
 
 type catalogRenderer struct {
-	StripSpec int `json:"strip_spec"`
-	LookSpec  int `json:"look_spec"`
+	StripSpec           int `json:"strip_spec"`
+	LookSpec            int `json:"look_spec"`
+	FlipbookCoverSpec   int `json:"flipbook_cover_spec"`
+	VideoBackgroundSpec int `json:"video_background_spec"`
 }
 
 type catalogResponse struct {
@@ -73,8 +77,10 @@ func (a *api) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	response := catalogResponse{
 		SchemaVersion: catalogSchemaVersion,
 		Renderer: catalogRenderer{
-			StripSpec: stripSpecVersion,
-			LookSpec:  lookSpecVersion,
+			StripSpec:           stripSpecVersion,
+			LookSpec:            lookSpecVersion,
+			FlipbookCoverSpec:   flipbookCoverSpecVersion,
+			VideoBackgroundSpec: videoBackgroundSpecVer,
 		},
 		Items: normalized,
 	}

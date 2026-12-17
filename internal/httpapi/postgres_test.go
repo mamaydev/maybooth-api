@@ -51,6 +51,10 @@ func TestPostgresCatalogIntegration(t *testing.T) {
 		{"filter", "s5-fixture-archived-filter", "archived"},
 		{"background", "s5-fixture-draft-background", "draft"},
 		{"background", "s5-fixture-archived-background", "archived"},
+		{"flipbook_cover", "s7-fixture-draft-cover", "draft"},
+		{"flipbook_cover", "s7-fixture-archived-cover", "archived"},
+		{"video_background", "s7-fixture-draft-video-background", "draft"},
+		{"video_background", "s7-fixture-archived-video-background", "archived"},
 	}
 	for _, fixture := range fixtureSlugs {
 		if _, err := pool.Exec(ctx, `DELETE FROM catalog_items WHERE kind = $1 AND slug = $2`, fixture.kind, fixture.slug); err != nil {
@@ -81,12 +85,13 @@ func TestPostgresCatalogIntegration(t *testing.T) {
 	if err := json.Unmarshal(first.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("respons bukan JSON valid: %v", err)
 	}
-	if payload.SchemaVersion != 1 || payload.Renderer.StripSpec != 2 || payload.Renderer.LookSpec != 1 {
+	if payload.SchemaVersion != 1 || payload.Renderer.StripSpec != 2 || payload.Renderer.LookSpec != 1 ||
+		payload.Renderer.FlipbookCoverSpec != 1 || payload.Renderer.VideoBackgroundSpec != 1 {
 		t.Fatalf("envelope = %#v", payload)
 	}
 
 	counts := map[string]int{}
-	order := map[string]int{"strip_design": 0, "paper": 1, "filter": 2, "background": 3}
+	order := map[string]int{"strip_design": 0, "paper": 1, "filter": 2, "background": 3, "flipbook_cover": 4, "video_background": 5}
 	lastKindOrder := -1
 	lastSort := map[string]int{}
 	lastSlug := map[string]string{}
@@ -113,14 +118,14 @@ func TestPostgresCatalogIntegration(t *testing.T) {
 			}
 		}
 	}
-	wantCounts := map[string]int{"strip_design": 12, "paper": 4, "filter": 8, "background": 12}
+	wantCounts := map[string]int{"strip_design": 16, "paper": 4, "filter": 8, "background": 12, "flipbook_cover": 8, "video_background": 6}
 	for kind, want := range wantCounts {
 		if counts[kind] != want {
 			t.Fatalf("jumlah %s = %d, want %d", kind, counts[kind], want)
 		}
 	}
-	if len(payload.Items) != 36 {
-		t.Fatalf("total item = %d, want 36", len(payload.Items))
+	if len(payload.Items) != 54 {
+		t.Fatalf("total item = %d, want 54", len(payload.Items))
 	}
 	if payload.Items[0].Kind != "strip_design" || payload.Items[0].Slug != "klasik-kertas" {
 		t.Fatalf("item pertama = %s/%s", payload.Items[0].Kind, payload.Items[0].Slug)

@@ -26,7 +26,9 @@ func (s *PostgresStore) ListPublished(ctx context.Context) ([]CatalogItem, error
 			WHEN 'paper' THEN 1
 			WHEN 'filter' THEN 2
 			WHEN 'background' THEN 3
-			ELSE 4
+			WHEN 'flipbook_cover' THEN 4
+			WHEN 'video_background' THEN 5
+			ELSE 6
 		END, sort_order ASC, slug ASC`)
 	if err != nil {
 		return nil, err
