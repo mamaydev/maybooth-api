@@ -187,8 +187,10 @@ func validateCatalogContract(body []byte) error {
 	var payload struct {
 		SchemaVersion *int `json:"schema_version"`
 		Renderer      *struct {
-			StripSpec *int `json:"strip_spec"`
-			LookSpec  *int `json:"look_spec"`
+			StripSpec           *int `json:"strip_spec"`
+			LookSpec            *int `json:"look_spec"`
+			FlipbookCoverSpec   *int `json:"flipbook_cover_spec"`
+			VideoBackgroundSpec *int `json:"video_background_spec"`
 		} `json:"renderer"`
 		Items *[]struct {
 			Kind      *string         `json:"kind"`
@@ -206,14 +208,16 @@ func validateCatalogContract(body []byte) error {
 		return errors.New("schema_version harus 1")
 	}
 	if payload.Renderer == nil || payload.Renderer.StripSpec == nil || *payload.Renderer.StripSpec != 2 ||
-		payload.Renderer.LookSpec == nil || *payload.Renderer.LookSpec != 1 {
+		payload.Renderer.LookSpec == nil || *payload.Renderer.LookSpec != 1 ||
+		payload.Renderer.FlipbookCoverSpec == nil || *payload.Renderer.FlipbookCoverSpec != 1 ||
+		payload.Renderer.VideoBackgroundSpec == nil || *payload.Renderer.VideoBackgroundSpec != 1 {
 		return errors.New("versi renderer tidak sesuai")
 	}
 	if payload.Items == nil || len(*payload.Items) == 0 {
 		return errors.New("items harus berisi minimal satu item")
 	}
 
-	allowedKinds := map[string]bool{"strip_design": true, "paper": true, "filter": true, "background": true}
+	allowedKinds := map[string]bool{"strip_design": true, "paper": true, "filter": true, "background": true, "flipbook_cover": true, "video_background": true}
 	seen := map[string]bool{}
 	kinds := map[string]int{}
 	slugPattern := regexp.MustCompile(`^[a-z0-9-]+$`)
@@ -290,7 +294,7 @@ func TestCatalogContractMutationsRejected(t *testing.T) {
 		"renderer salah":       mutate(func(doc map[string]any) { doc["renderer"].(map[string]any)["strip_spec"] = 1 }),
 		"kind tak dikenal": mutate(func(doc map[string]any) {
 			items := doc["items"].([]any)
-			items[0].(map[string]any)["kind"] = "flipbook_cover"
+			items[0].(map[string]any)["kind"] = "template_lain"
 		}),
 		"slug duplikat": mutate(func(doc map[string]any) {
 			items := doc["items"].([]any)

@@ -104,16 +104,19 @@ go run ./cmd/api    # default 127.0.0.1:8080
 
 ## Database
 
-Migrasi ada di `db/migrations/` (`0001`–`0004`) dan seed di `db/seeds/`
+Migrasi ada di `db/migrations/` (`0001`–`0005`) dan seed di `db/seeds/`
 (`0001_catalog_s5.sql` 36 item + `0002_catalog_s6_variant2.sql` varian 2 untuk
-4 desain). Lihat `db/README.md` untuk menerapkan ke PostgreSQL sementara dan
-menjalankan uji integrasi.
+4 desain + `0003_catalog_s7.sql` 4 desain strip, 8 sampul, 6 latar video; total
+54 item terbit). Envelope katalog S7 menambahkan `renderer.flipbook_cover_spec: 1`
+dan `renderer.video_background_spec: 1` dengan jenis `flipbook_cover` dan
+`video_background` (lihat `docs/prd/api-contract.md` §2.1). Lihat `db/README.md`
+untuk menerapkan ke PostgreSQL sementara dan menjalankan uji integrasi.
 
 ## CI
 
 Workflow pull request: `.github/workflows/ci.yml`, nama check
 **`api / pr-verify`**. CI menyiapkan service container `postgres:18.7`,
-menerapkan migrasi `0001`–`0004` + seed `0001`–`0002`, lalu menjalankan
+menerapkan migrasi `0001`–`0005` + seed `0001`–`0003`, lalu menjalankan
 `gofmt`, `go vet`, `go test` (termasuk uji integrasi room, WebSocket, retensi
 jam, dan log), `go build`, dan smoke test HTTP loopback.
 
